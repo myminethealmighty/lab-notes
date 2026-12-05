@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset=utf-8><title>Monitoring</title>
+<style>body{font:14px/1.45 system-ui;background:#0b1220;color:#e8eefc;padding:28px}h1{margin:0 0 6px;font-size:22px}p{color:#9aa8c7;margin:0 0 18px}.ok{color:#6dffa8}.down{color:#ff8f8f}table{width:100%;border-collapse:collapse;background:#121a2b}th,td{padding:10px 12px;border-bottom:1px solid #243149;text-align:left;vertical-align:top}th{color:#9ecbff;font-size:12px;text-transform:uppercase;letter-spacing:.04em}code{font-family:ui-monospace,Menlo,monospace;font-size:12px}</style></head><body>
+<h1>Lab monitoring — Prometheus targets</h1>
+<p>Live scrape health from the Docker Compose stack (host charts ≠ k6 RPS).</p><table><tr><th>Job</th><th>Target</th><th>Health</th><th>Last error</th></tr>
+<tr><td>cadvisor</td><td><code>http://cadvisor:8080/metrics</code></td><td class=ok>UP</td><td><code></code></td></tr>
+<tr><td>lab-apps-host</td><td><code>http://host.docker.internal:8001/metrics</code></td><td class=down>DOWN</td><td><code>server returned HTTP status 404 Not Found</code></td></tr>
+<tr><td>lab-apps-host</td><td><code>http://host.docker.internal:8002/metrics</code></td><td class=down>DOWN</td><td><code>server returned HTTP status 404 Not Found</code></td></tr>
+<tr><td>lab-apps-host</td><td><code>http://host.docker.internal:8003/metrics</code></td><td class=down>DOWN</td><td><code>server returned HTTP status 404 Not Found</code></td></tr>
+<tr><td>node</td><td><code>http://node-exporter:9100/metrics</code></td><td class=ok>UP</td><td><code></code></td></tr>
+<tr><td>prometheus</td><td><code>http://localhost:9090/metrics</code></td><td class=ok>UP</td><td><code></code></td></tr>
+</table><h1 style="margin-top:28px">up metric</h1><table><tr><th>Job</th><th>Instance</th><th>Value</th></tr>
+<tr><td>lab-apps-host</td><td><code>host.docker.internal:8003</code></td><td class=down>0</td></tr>
+<tr><td>lab-apps-host</td><td><code>host.docker.internal:8001</code></td><td class=down>0</td></tr>
+<tr><td>cadvisor</td><td><code>cadvisor:8080</code></td><td class=ok>1</td></tr>
+<tr><td>lab-apps-host</td><td><code>host.docker.internal:8002</code></td><td class=down>0</td></tr>
+<tr><td>node</td><td><code>node-exporter:9100</code></td><td class=ok>1</td></tr>
+<tr><td>prometheus</td><td><code>localhost:9090</code></td><td class=ok>1</td></tr>
+</table></body></html>

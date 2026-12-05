@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body{font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;background:#1b2430;margin:0;padding:36px;color:#eef2f7}
+h1{font-size:26px;margin:0 0 8px;font-weight:650}
+p.sub{color:#9aa7b8;margin:0 0 22px;font-size:14px}
+table{border-collapse:collapse;width:100%;max-width:920px;background:#121820;border:1px solid #314155}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid #2a3748;font-size:15px}
+th{background:#0d131c;color:#d7e2ef;font-weight:600}
+td:first-child{font-weight:600;color:#9ecbff}
+.foot{margin-top:14px;color:#7f8b9a;font-size:12px}
+</style></head><body>
+<h1>Fair stress — local laptop lab</h1>
+<p class="sub">k6 summary-export JSON · 0% errors · preliminary laptop numbers, not dedicated article hardware</p>
+<table>
+<thead><tr><th>Runtime</th><th>RPS</th><th>err%</th><th>p50 ms</th><th>p90 ms</th><th>p95 ms</th></tr></thead>
+<tbody>
+<tr><td>PHP</td><td>1268.03</td><td>0</td><td>2.87</td><td>6.04</td><td>9.10</td></tr>
+<tr><td>Go</td><td>1373.14</td><td>0</td><td>1.37</td><td>3.02</td><td>3.63</td></tr>
+<tr><td>Rust</td><td>1407.80</td><td>0</td><td>0.89</td><td>1.75</td><td>2.10</td></tr>
+</tbody></table>
+<p class="foot">Artifacts: fair-stress JSON summaries for php / go / rust</p>
+</body></html>
