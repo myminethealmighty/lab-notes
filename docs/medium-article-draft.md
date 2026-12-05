@@ -1,4 +1,4 @@
-# Under the Hood: Laravel APIs on **PHP**, **Go**, and **Rust**
+# Laravel Beyond One Runtime
 
 **Subtitle:** What changes when the same Customer API runs on three Laravel runtimes — and what a local laptop lab shows
 
@@ -26,13 +26,41 @@ The goal is not to pick a winner from a screenshot. The goal is to name the real
 | Safety focus | Runtime checks | Runtime + **GC** | Compile-time borrow checker |
 | Typical server shape | **php-fpm** worker pool | One process, many goroutines | One process, threads / async |
 
-**PHP** often frees memory as a request ends (reference counting, plus a cycle collector). That fits **php-fpm**: build a request, finish it, repeat.
+**PHP** often frees memory as a request ends. That fits **php-fpm**.
 
-**Go** keeps a concurrent **GC** in a long-lived process. That design fits servers. Under a hard latency goal, **GC** cost still matters.
+**Go** keeps a concurrent **GC** in a long-lived process.
 
-**Rust** does not ship a tracing **GC** for normal app memory. Ownership and borrowing catch many use-after-free bugs at compile time. You can still waste **RAM**. You cannot keep dangling pointers as casually as unmanaged **C**.
+**Rust** does not ship a tracing **GC** for normal app memory. Ownership catches many use-after-free bugs at compile time.
 
-For simple **CRUD** over **MySQL**, **GC** policy is rarely the first dial. For a long-lived service that allocates under burst, it becomes part of the design.
+### Tiny contrast: who owns the buffer?
+
+**PHP**
+
+```php
+function buffer(): string
+{
+    $buf = str_repeat('x', 1024);
+    return $buf;
+}
+```
+
+**Go**
+
+```go
+func buffer() []byte {
+	buf := make([]byte, 1024)
+	return buf
+}
+```
+
+**Rust**
+
+```rust
+fn buffer() -> Vec<u8> {
+    let buf = vec![b'x'; 1024];
+    buf
+}
+```
 
 ---
 
@@ -44,25 +72,107 @@ For simple **CRUD** over **MySQL**, **GC** policy is rarely the first dial. For 
 | Scale lever | `pm.max_children` and pool size | Tasks inside one process | Tasks inside one process + type rules |
 | Learning cost | Familiar for **Laravel** teams | Moderate | Higher (ownership + async) |
 
-Concurrency means overlapping work. Parallelism means many cores run at once.
+**PHP** in production is still mostly **php-fpm**. Overlap comes from more workers, not thousands of tasks in one process.
 
-**Go** made goroutines the product. Many connections waiting on **I/O** is the core pitch.
+**Go** made goroutines the product:
 
-**Rust** can reach a similar many-tasks model. The type system tries to stop unsafe shared mutation. The learning curve is real.
+```go
+func overlap() int {
+	ch := make(chan int, 1)
+	go func() {
+		ch <- 1
+	}()
+	return <-ch
+}
+```
 
-**PHP** in production is still mostly **php-fpm**. Overlap comes from more workers. Async **PHP** exists. Most **Laravel** apps do not deploy it tomorrow morning. Queues move work. They are not the same as one process with thousands of sockets.
+**Rust** can look similar with async, but the type system tracks shared mutation:
 
-When a hot API path moves to **Go** or **Rust**, scale starts to mean “how the runtime multiplexes **I/O**,” not only “how many **FPM** workers.”
+```rust
+async fn overlap() -> i32 {
+    let handle = tokio::spawn(async { 1 });
+    handle.await.unwrap()
+}
+```
+
+---
+
+## Same Customer API shape
+
+The lab keeps one route list across runtimes. Here is the same `/health` idea in each stack.
+
+**PHP**
+
+```php
+public function __invoke(): JsonResponse
+{
+    $database = 'ok';
+    try {
+        DB::select('select 1');
+    } catch (Throwable $e) {
+        $database = 'error: '.$e->getMessage();
+    }
+
+    return response()->json([
+        'status' => $database === 'ok' ? 'ok' : 'degraded',
+        'runtime' => 'php',
+        'database' => $database,
+    ]);
+}
+```
+
+**Go**
+
+```go
+func Show(r *web.Request) *web.Response {
+	database := "ok"
+	if _, err := db.Select[int](r, "select 1"); err != nil {
+		database = "error: " + err.Error()
+	}
+
+	status := "ok"
+	if database != "ok" {
+		status = "degraded"
+	}
+
+	return web.JSON(map[string]string{
+		"status":   status,
+		"runtime":  "go",
+		"database": database,
+	})
+}
+```
+
+**Rust**
+
+```rust
+pub async fn show() -> Json<serde_json::Value> {
+    let database = match db::query!("SELECT 1").scalar::<i64>().await {
+        Ok(_) => "ok".to_string(),
+        Err(err) => format!("error: {err}"),
+    };
+
+    let status = if database == "ok" { "ok" } else { "degraded" };
+
+    Json(json!({
+        "status": status,
+        "runtime": "rust",
+        "database": database,
+    }))
+}
+```
+
+Routes stay aligned too: `/health`, `/customers`, `/customers/search`, `/benchmark/cpu|json|cache`.
 
 ---
 
 ## Process model and ops surprises
 
-An **FPM** pool of *N* workers is roughly *N* copies of warm framework state (**OPcache** helps). A **Go** or **Rust** server is usually one long-lived process with a connection pool.
+An **FPM** pool of *N* workers is roughly *N* copies of warm framework state. A **Go** or **Rust** server is usually one long-lived process with a connection pool.
 
-In the local lab, that difference showed up as an ops failure first. Many **FPM** workers opened many short **TCP** connections to **MySQL**. Ephemeral ports ran out (`Can't assign requested address`). **Go** and **Rust** on the same machine, pooling inside one process, did not hit that failure. The **PHP** fix was a **MySQL** unix socket. That is a process-model lesson, not proof that “**PHP** cannot search.”
+In the local lab, many **FPM** workers opened many short **TCP** connections to **MySQL**. Ephemeral ports ran out. **Go** and **Rust** on the same machine, pooling inside one process, did not hit that failure. The **PHP** fix was a **MySQL** unix socket.
 
-Most **Laravel** APIs are **I/O**-bound: wait on **MySQL**, **Redis**, or **HTTP**. The query plan often beats the language debate. **CPU**-bound work (crypto, image pipelines, heavy scoring) is where **Rust** and **Go** often earn a sidecar role. A hybrid is normal: **Laravel** on **PHP** for the product surface; **Go** or **Rust** for a hot loop.
+Most **Laravel** APIs are **I/O**-bound. The query plan often beats the language debate. **CPU**-bound work is where **Rust** and **Go** often earn a sidecar role.
 
 ---
 
@@ -72,15 +182,13 @@ Most **Laravel** APIs are **I/O**-bound: wait on **MySQL**, **Redis**, or **HTTP
 |-------|---------|--------|----------|
 | What you ship | Source + **Composer** vendor + **FPM** + web server | Native binary (`go build`) | Native binary (`cargo build --release`) |
 | App process | **php-fpm** + **nginx** / Apache (common) | One `serve` process | One `serve` process |
-| Caveat | More moving parts at the app tier | Still need **DB**, **Redis**, config, migrations | Debug builds are not fair; use `--release` |
-
-“Single binary” means fewer moving parts in the app process. It is not a free lunch. You still need data stores, certificates, and config.
+| Caveat | More moving parts at the app tier | Still need **DB**, **Redis**, config | Debug builds are not fair; use `--release` |
 
 ---
 
 ## Throughput vs latency
 
-**Throughput** is how many requests finish per second (**RPS**).  
+**Throughput** is requests per second (**RPS**).  
 **Latency** is how long one request takes.  
 You can raise **RPS** while **p95** gets worse. For API work, **MySQL** and **Redis** often dominate both.
 
@@ -90,39 +198,53 @@ You can raise **RPS** while **p95** gets worse. For API work, **MySQL** and **Re
 
 The lab runs the same Customer API on **Laravel** **PHP**, **Laravel** **Go**, and **Laravel** **Rust**.
 
-Shared routes: `/health`, customers, search, and a few benchmark endpoints. **Redis** on. Debug off. Small seeded customer dataset. Load tool: **k6**.
+Shared routes. **Redis** on. Debug off. Small seeded dataset. Load tool: **k6**.
 
-**PHP** used **nginx** + **php-fpm** (not `artisan serve`). **Go** and **Rust** used release binaries. **PHP** and **Rust** used a **MySQL** unix socket. **Go** stayed on **TCP** because that beta **MySQL** driver hardcodes **TCP**. No **Octane**. Local laptop only.
+**PHP** used **nginx** + **php-fpm** (not `artisan serve`). **Go** and **Rust** used release binaries. **PHP** and **Rust** used a **MySQL** unix socket. **Go** stayed on **TCP**. No **Octane**. Local laptop only.
 
 ### Lab health check
 
 [[IMG:apps-health.png]]
-
-*Photo — All three lab apps answer `/health` on ports 8001 (**PHP**), 8002 (**Go**), and 8003 (**Rust**). Each response shows `status: ok` and `database: ok`.*
+<!-- Medium caption: -->
+Health checks on :8001 **PHP**, :8002 **Go**, :8003 **Rust**.
 
 ### Fair load (lighter traffic)
 
-| Runtime | **RPS** | err | p50 ms | p90 ms | p95 ms |
-|---------|---------|-----|--------|--------|--------|
-| **PHP** | 197.93 | 0% | 5.42 | 8.69 | 9.74 |
-| **Go** | 209.88 | 0% | 1.82 | 4.16 | 4.87 |
-| **Rust** | 212.31 | 0% | 1.37 | 3.03 | 3.73 |
+One row — not stacked walls of text (**PHP** | **Go** | **Rust**):
 
-[[IMG:fair-load-table.png]]
+**PHP** — **197.93** RPS · err 0% · p50 5.42 ms · p90 8.69 ms · p95 9.74 ms  
+**Go** — **209.88** RPS · err 0% · p50 1.82 ms · p90 4.16 ms · p95 4.87 ms  
+**Rust** — **212.31** RPS · err 0% · p50 1.37 ms · p90 3.03 ms · p95 3.73 ms
 
-*Photo — Fair load summary from **k6** JSON. The three stacks sit in a tight **RPS** band under lighter traffic. Error rate is 0% for all three.*
+[[IMG:fair-load-row.png]]
+<!-- Medium caption: -->
+Fair-load **RPS** side by side (**PHP** / **Go** / **Rust**).
+
+Sample **k6** exports (public repo):
+
+- [fair-load/php.json](https://github.com/myminethealmighty/lab-notes/blob/main/benchmarks/samples/fair-load/php.json)
+- [fair-load/go.json](https://github.com/myminethealmighty/lab-notes/blob/main/benchmarks/samples/fair-load/go.json)
+- [fair-load/rust.json](https://github.com/myminethealmighty/lab-notes/blob/main/benchmarks/samples/fair-load/rust.json)
+
+Scripts: [benchmarks/k6](https://github.com/myminethealmighty/lab-notes/tree/main/benchmarks/k6). Sample index: [benchmarks/samples](https://github.com/myminethealmighty/lab-notes/tree/main/benchmarks/samples).
 
 ### Fair stress (heavier traffic)
 
-| Runtime | **RPS** | err | p50 ms | p90 ms | p95 ms |
-|---------|---------|-----|--------|--------|--------|
-| **PHP** | 1268.03 | 0% | 2.87 | 6.04 | 9.10 |
-| **Go** | 1373.14 | 0% | 1.37 | 3.02 | 3.63 |
-| **Rust** | 1407.80 | 0% | 0.89 | 1.75 | 2.10 |
+Same sources, heavier traffic (**PHP** | **Go** | **Rust**):
+
+**PHP** — **1268.03** RPS · err 0% · p50 2.87 ms · p90 6.04 ms · p95 9.10 ms  
+**Go** — **1373.14** RPS · err 0% · p50 1.37 ms · p90 3.02 ms · p95 3.63 ms  
+**Rust** — **1407.80** RPS · err 0% · p50 0.89 ms · p90 1.75 ms · p95 2.10 ms
 
 [[IMG:fair-stress-table.png]]
+<!-- Medium caption: -->
+Fair-stress summary from **k6** (0% errors).
 
-*Photo — Fair stress summary from **k6** JSON. Zero errors. **Rust** leads on **RPS** and tail latency in this laptop pass. Numbers are preliminary.*
+Sample **k6** exports (public repo):
+
+- [fair-stress/php.json](https://github.com/myminethealmighty/lab-notes/blob/main/benchmarks/samples/fair-stress/php.json)
+- [fair-stress/go.json](https://github.com/myminethealmighty/lab-notes/blob/main/benchmarks/samples/fair-stress/go.json)
+- [fair-stress/rust.json](https://github.com/myminethealmighty/lab-notes/blob/main/benchmarks/samples/fair-stress/rust.json)
 
 Two ops notes matter more than the ranking:
 
@@ -131,15 +253,13 @@ Two ops notes matter more than the ranking:
 
 ### Host monitoring
 
-Host charts used **Prometheus**, **Grafana**, **cAdvisor**, and **node exporter**. They watch the machine. They do not replace **k6** for API **RPS**. App `/metrics` scrapes can return **404** until exporters exist. That is expected in this setup.
+Host charts used **Prometheus**, **Grafana**, **cAdvisor**, and **node exporter**. They watch the machine. They do not replace **k6** for API **RPS**.
 
-[[IMG:grafana-home.png]]
+Important: a red **DOWN** on `:8001` / `:8002` / `:8003` in **Prometheus** is about the `/metrics` scrape path, not about the Customer API being offline for normal **HTTP**. The lab apps answer `/health` and the load routes. They do not expose a **Prometheus** exporter yet, so those scrapes return **404** and show **DOWN**. Infra jobs (**node**, **cadvisor**, **prometheus**) stay **UP**. That split is expected.
 
-*Photo — **Grafana** home after the Compose monitoring stack is up. A data source and first dashboard step show as complete.*
-
-[[IMG:prometheus-targets.png]]
-
-*Photo — **Prometheus** scrape targets for the lab. **cadvisor**, **node**, and **prometheus** are **UP**. App `:8001–8003/metrics` targets are **DOWN** with **404** until app exporters exist. Label: `lab=laravel-php-go-rust-lab`.*
+[[IMG:monitoring-explained.png]]
+<!-- Medium caption: -->
+Infra scrapes **UP**; app `/metrics` **404** is missing exporters, not offline apps.
 
 ---
 
@@ -151,7 +271,7 @@ Reach for **Laravel** **Go** when you want **Laravel**-shaped handlers, goroutin
 
 Reach for **Laravel** **Rust** when tail latency and **CPU**-bound request work matter, and the team can learn ownership and async. Always measure `--release` builds.
 
-The hybrid path is still common: keep **PHP** for the monolith surface; move a hot read or compute path to **Go** or **Rust** behind the same **HTTP** contract; share data with care; put a real reverse proxy in front; let measurements decide.
+The hybrid path is still common: keep **PHP** for the monolith surface; move a hot read or compute path to **Go** or **Rust** behind the same **HTTP** contract.
 
 ---
 
@@ -159,7 +279,7 @@ The hybrid path is still common: keep **PHP** for the monolith surface; move a h
 
 1. **Laravel** on **PHP**, **Go**, and **Rust** can share app vocabulary. The runtimes still differ on **GC**, memory safety, concurrency, and deploy shape.
 2. Fair comparisons need fair servers: **nginx** + **php-fpm** for **PHP**, release binaries for **Go** and **Rust**, and honest **MySQL** transport notes.
-3. Fix error rate before you screenshot **RPS**. Ops failures (ports, sockets, debug builds) can look like language wins.
+3. Fix error rate before you screenshot **RPS**. Ops failures can look like language wins.
 4. For many **CRUD** APIs, **I/O** and query plans dominate. Language choice matters more for concurrency shape, safety needs, and **CPU**-heavy sidecars.
 5. Treat the laptop lab as a notebook, not a production ranking.
 
@@ -167,12 +287,16 @@ The hybrid path is still common: keep **PHP** for the monolith surface; move a h
 
 ## Demo and open source
 
-The lab code (Customer API apps, shared schema notes, **k6** scripts, and monitoring Compose files) is being prepared for a public GitHub repo.
+Public repo: [https://github.com/myminethealmighty/lab-notes](https://github.com/myminethealmighty/lab-notes)
 
-**Suggested repo name:** `laravel-php-go-rust-lab`  
-**Public repo link:** coming soon (link will be added here when the repo is public).
+Suggested name on the machine checkout: `laravel-php-go-rust-lab` (published as **lab-notes**).
 
-Until then, treat this article’s lab section as methodology and preliminary numbers only.
+Useful paths:
+
+- Apps: [apps/](https://github.com/myminethealmighty/lab-notes/tree/main/apps)
+- **k6** scripts: [benchmarks/k6](https://github.com/myminethealmighty/lab-notes/tree/main/benchmarks/k6)
+- Sample exports: [benchmarks/samples](https://github.com/myminethealmighty/lab-notes/tree/main/benchmarks/samples)
+- Monitoring Compose: [monitoring/](https://github.com/myminethealmighty/lab-notes/tree/main/monitoring)
 
 ---
 
@@ -187,3 +311,4 @@ Until then, treat this article’s lab section as methodology and preliminary nu
 7. **k6** docs — https://grafana.com/docs/k6/
 8. **Prometheus** docs — https://prometheus.io/docs/
 9. **Grafana** docs — https://grafana.com/docs/
+10. Lab notes (open source) — https://github.com/myminethealmighty/lab-notes
