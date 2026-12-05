@@ -1,40 +1,40 @@
 # Laravel Beyond One Runtime
 
-**Subtitle:** What changes when the same Customer API runs on three Laravel runtimes — and what a local laptop lab shows
+**Subtitle:** What changes when the same Customer API runs on **Laravel PHP**, **Laravel Go**, and **Laravel Rust** — and what a local laptop lab shows
 
-This article is a short research note for **Laravel** developers. Classic **Laravel** still runs on **PHP**. New betas also target **Go** and **Rust**. The shared idea is familiar: routes, models, env, and **Redis**. The runtimes are not the same.
+This article is a short research note for **Laravel** developers. Classic shipping path is still **Laravel PHP**. New betas also offer **Laravel Go** and **Laravel Rust**. Routes, models, env, and **Redis** stay familiar. How each Laravel stack runs underneath does not.
 
-The goal is not to pick a winner from a screenshot. The goal is to name the real trade-offs: memory, safety, concurrency, and deploy shape. A small local lab with one Customer API sits near the end. Those numbers are preliminary. They are not a production ranking.
-
----
-
-## Three bets in plain terms
-
-**PHP** optimizes for shipping web apps and team speed.  
-**Go** optimizes for simple concurrency and long-lived network services.  
-**Rust** optimizes for control and memory safety without a tracing garbage collector (**GC**).
-
-**Laravel** for **Go** and **Laravel** for **Rust** ask a practical question: can one app vocabulary sit on three different runtimes? The betas are young. The runtime differences are old and real.
+The goal is not to pick a winner from a screenshot. The goal is to name the trade-offs that show up when you keep a **Laravel**-shaped Customer API and change the stack: memory, concurrency, **FPM** vs binary, and deploy shape. A small local lab sits near the end. Those numbers are preliminary. They are not a production ranking.
 
 ---
 
-## Memory and garbage collection
+## Three Laravel stacks in plain terms
 
-| Topic | **PHP** | **Go** | **Rust** |
-|-------|---------|--------|----------|
-| Main model | Request work, then tear down | Long-lived process + concurrent **GC** | Ownership, moves, **RAII** (no tracing **GC**) |
+**Laravel PHP** optimizes for shipping web apps and team speed on the classic **php-fpm** path.  
+**Laravel Go** optimizes for simple concurrency and a long-lived single binary while keeping Laravel-shaped handlers.  
+**Laravel Rust** optimizes for control and memory safety without a tracing garbage collector (**GC**), again with Laravel-shaped routes and models.
+
+The practical question is shared: can one **Laravel** app vocabulary sit on three stacks? The betas for **Laravel Go** and **Laravel Rust** are young. The process and memory differences are old and real.
+
+---
+
+## Memory under each Laravel stack
+
+| Topic | **Laravel PHP** | **Laravel Go** | **Laravel Rust** |
+|-------|-----------------|----------------|------------------|
+| Main model | Request work, then tear down in the worker | Long-lived process + concurrent **GC** | Ownership, moves, **RAII** (no tracing **GC**) |
 | Safety focus | Runtime checks | Runtime + **GC** | Compile-time borrow checker |
-| Typical server shape | **php-fpm** worker pool | One process, many goroutines | One process, threads / async |
+| Typical server shape | **php-fpm** worker pool | One `serve` process, many goroutines | One `serve` process, threads / async |
 
-**PHP** often frees memory as a request ends. That fits **php-fpm**.
+**Laravel PHP** often frees memory as a request ends. That fits **php-fpm** and the usual **Laravel** deploy.
 
-**Go** keeps a concurrent **GC** in a long-lived process.
+**Laravel Go** keeps a concurrent **GC** in one long-lived process that still speaks routes and models.
 
-**Rust** does not ship a tracing **GC** for normal app memory. Ownership catches many use-after-free bugs at compile time.
+**Laravel Rust** does not ship a tracing **GC** for normal app memory. Ownership catches many use-after-free bugs at compile time while you still write Laravel-shaped handlers.
 
 ### Tiny contrast: who owns the buffer?
 
-**PHP**
+**Laravel PHP**
 
 ```php
 function buffer(): string
@@ -44,7 +44,7 @@ function buffer(): string
 }
 ```
 
-**Go**
+**Laravel Go**
 
 ```go
 func buffer() []byte {
@@ -53,7 +53,7 @@ func buffer() []byte {
 }
 ```
 
-**Rust**
+**Laravel Rust**
 
 ```rust
 fn buffer() -> Vec<u8> {
@@ -64,17 +64,17 @@ fn buffer() -> Vec<u8> {
 
 ---
 
-## Concurrency
+## Concurrency in each Laravel deploy
 
-| Topic | **PHP** (common deploy) | **Go** | **Rust** |
-|-------|-------------------------|--------|----------|
-| Overlap model | Many workers; one request per worker | Goroutines + scheduler | Threads and/or async (**Tokio** and friends) |
-| Scale lever | `pm.max_children` and pool size | Tasks inside one process | Tasks inside one process + type rules |
+| Topic | **Laravel PHP** (common deploy) | **Laravel Go** | **Laravel Rust** |
+|-------|----------------------------------|----------------|------------------|
+| Overlap model | Many **FPM** workers; one request per worker | Goroutines + scheduler inside one process | Threads and/or async (**Tokio** and friends) |
+| Scale lever | `pm.max_children` and pool size | Tasks inside one binary | Tasks inside one binary + type rules |
 | Learning cost | Familiar for **Laravel** teams | Moderate | Higher (ownership + async) |
 
-**PHP** in production is still mostly **php-fpm**. Overlap comes from more workers, not thousands of tasks in one process.
+**Laravel PHP** in production is still mostly **php-fpm**. Overlap comes from more workers, not thousands of tasks in one process.
 
-**Go** made goroutines the product:
+**Laravel Go** can overlap work inside the same process:
 
 ```go
 func overlap() int {
@@ -86,7 +86,7 @@ func overlap() int {
 }
 ```
 
-**Rust** can look similar with async, but the type system tracks shared mutation:
+**Laravel Rust** can look similar with async, but the type system tracks shared mutation:
 
 ```rust
 async fn overlap() -> i32 {
@@ -97,11 +97,11 @@ async fn overlap() -> i32 {
 
 ---
 
-## Same Customer API shape
+## Same Customer API on three Laravel stacks
 
-The lab keeps one route list across runtimes. Here is the same `/health` idea in each stack.
+The lab keeps one route list across **Laravel PHP**, **Laravel Go**, and **Laravel Rust**. Here is the same `/health` idea in each stack.
 
-**PHP**
+**Laravel PHP**
 
 ```php
 public function __invoke(): JsonResponse
@@ -121,7 +121,7 @@ public function __invoke(): JsonResponse
 }
 ```
 
-**Go**
+**Laravel Go**
 
 ```go
 func Show(r *web.Request) *web.Response {
@@ -143,7 +143,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-**Rust**
+**Laravel Rust**
 
 ```rust
 pub async fn show() -> Json<serde_json::Value> {
@@ -162,24 +162,24 @@ pub async fn show() -> Json<serde_json::Value> {
 }
 ```
 
-Routes stay aligned too: `/health`, `/customers`, `/customers/search`, `/benchmark/cpu|json|cache`.
+Routes stay aligned too: `/health`, `/customers`, `/customers/search`, `/benchmark/cpu|json|cache`. Models, env, and **Redis** stay in the same mental model.
 
 ---
 
 ## Process model and ops surprises
 
-An **FPM** pool of *N* workers is roughly *N* copies of warm framework state. A **Go** or **Rust** server is usually one long-lived process with a connection pool.
+A **Laravel PHP** **FPM** pool of *N* workers is roughly *N* copies of warm framework state. **Laravel Go** and **Laravel Rust** are usually one long-lived process with a connection pool.
 
-In the local lab, many **FPM** workers opened many short **TCP** connections to **MySQL**. Ephemeral ports ran out. **Go** and **Rust** on the same machine, pooling inside one process, did not hit that failure. The **PHP** fix was a **MySQL** unix socket.
+In the local lab, many **Laravel PHP** **FPM** workers opened many short **TCP** connections to **MySQL**. Ephemeral ports ran out. **Laravel Go** and **Laravel Rust** on the same machine, pooling inside one process, did not hit that failure. The **Laravel PHP** fix was a **MySQL** unix socket.
 
-Most **Laravel** APIs are **I/O**-bound. The query plan often beats the language debate. **CPU**-bound work is where **Rust** and **Go** often earn a sidecar role.
+Most **Laravel** APIs are **I/O**-bound. The query plan often beats the stack debate. **CPU**-bound work is where a **Laravel Go** or **Laravel Rust** sidecar often earns its keep.
 
 ---
 
-## Deploy shape
+## Deploy shape for each Laravel stack
 
-| Topic | **PHP** | **Go** | **Rust** |
-|-------|---------|--------|----------|
+| Topic | **Laravel PHP** | **Laravel Go** | **Laravel Rust** |
+|-------|-----------------|----------------|------------------|
 | What you ship | Source + **Composer** vendor + **FPM** + web server | Native binary (`go build`) | Native binary (`cargo build --release`) |
 | App process | **php-fpm** + **nginx** / Apache (common) | One `serve` process | One `serve` process |
 | Caveat | More moving parts at the app tier | Still need **DB**, **Redis**, config | Debug builds are not fair; use `--release` |
@@ -190,35 +190,35 @@ Most **Laravel** APIs are **I/O**-bound. The query plan often beats the language
 
 **Throughput** is requests per second (**RPS**).  
 **Latency** is how long one request takes.  
-You can raise **RPS** while **p95** gets worse. For API work, **MySQL** and **Redis** often dominate both.
+You can raise **RPS** while **p95** gets worse. For API work on any Laravel stack, **MySQL** and **Redis** often dominate both.
 
 ---
 
 ## Local lab: same Customer API
 
-The lab runs the same Customer API on **Laravel** **PHP**, **Laravel** **Go**, and **Laravel** **Rust**.
+The lab runs the same Customer API on **Laravel PHP**, **Laravel Go**, and **Laravel Rust**.
 
 Shared routes. **Redis** on. Debug off. Small seeded dataset. Load tool: **k6**.
 
-**PHP** used **nginx** + **php-fpm** (not `artisan serve`). **Go** and **Rust** used release binaries. **PHP** and **Rust** used a **MySQL** unix socket. **Go** stayed on **TCP**. No **Octane**. Local laptop only.
+**Laravel PHP** used **nginx** + **php-fpm** (not `artisan serve`). **Laravel Go** and **Laravel Rust** used release binaries. **Laravel PHP** and **Laravel Rust** used a **MySQL** unix socket. **Laravel Go** stayed on **TCP**. No **Octane**. Local laptop only.
 
 ### Lab health check
 
 [[IMG:apps-health.png]]
 <!-- Medium caption: -->
-Health checks on :8001 **PHP**, :8002 **Go**, :8003 **Rust**.
+Health checks on :8001 **Laravel PHP**, :8002 **Laravel Go**, :8003 **Laravel Rust**.
 
 ### Fair load (lighter traffic)
 
-One row — not stacked walls of text (**PHP** | **Go** | **Rust**):
+One row — not stacked walls of text (**Laravel PHP** | **Laravel Go** | **Laravel Rust**):
 
-**PHP** — **197.93** RPS · err 0% · p50 5.42 ms · p90 8.69 ms · p95 9.74 ms  
-**Go** — **209.88** RPS · err 0% · p50 1.82 ms · p90 4.16 ms · p95 4.87 ms  
-**Rust** — **212.31** RPS · err 0% · p50 1.37 ms · p90 3.03 ms · p95 3.73 ms
+**Laravel PHP** — **197.93** RPS · err 0% · p50 5.42 ms · p90 8.69 ms · p95 9.74 ms  
+**Laravel Go** — **209.88** RPS · err 0% · p50 1.82 ms · p90 4.16 ms · p95 4.87 ms  
+**Laravel Rust** — **212.31** RPS · err 0% · p50 1.37 ms · p90 3.03 ms · p95 3.73 ms
 
 [[IMG:fair-load-row.png]]
 <!-- Medium caption: -->
-Fair-load **RPS** side by side (**PHP** / **Go** / **Rust**).
+Fair-load **RPS** side by side (**Laravel PHP** / **Laravel Go** / **Laravel Rust**).
 
 Sample **k6** exports (public repo):
 
@@ -230,11 +230,11 @@ Scripts: [benchmarks/k6](https://github.com/myminethealmighty/lab-notes/tree/mai
 
 ### Fair stress (heavier traffic)
 
-Same sources, heavier traffic (**PHP** | **Go** | **Rust**):
+Same sources, heavier traffic (**Laravel PHP** | **Laravel Go** | **Laravel Rust**):
 
-**PHP** — **1268.03** RPS · err 0% · p50 2.87 ms · p90 6.04 ms · p95 9.10 ms  
-**Go** — **1373.14** RPS · err 0% · p50 1.37 ms · p90 3.02 ms · p95 3.63 ms  
-**Rust** — **1407.80** RPS · err 0% · p50 0.89 ms · p90 1.75 ms · p95 2.10 ms
+**Laravel PHP** — **1268.03** RPS · err 0% · p50 2.87 ms · p90 6.04 ms · p95 9.10 ms  
+**Laravel Go** — **1373.14** RPS · err 0% · p50 1.37 ms · p90 3.02 ms · p95 3.63 ms  
+**Laravel Rust** — **1407.80** RPS · err 0% · p50 0.89 ms · p90 1.75 ms · p95 2.10 ms
 
 [[IMG:fair-stress-table.png]]
 <!-- Medium caption: -->
@@ -248,14 +248,14 @@ Sample **k6** exports (public repo):
 
 Two ops notes matter more than the ranking:
 
-1. A **Rust** debug build is not fair next to a release binary. Stress **p95** moved from 13.55 ms (debug) to 2.10 ms (`--release`).
-2. A mid-pass **PHP** run with about 27% errors was **MySQL** **TCP** ephemeral-port exhaustion, not a broken search query.
+1. A **Laravel Rust** debug build is not fair next to a release binary. Stress **p95** moved from 13.55 ms (debug) to 2.10 ms (`--release`).
+2. A mid-pass **Laravel PHP** run with about 27% errors was **MySQL** **TCP** ephemeral-port exhaustion, not a broken search query.
 
 ### Host monitoring
 
-Host charts used **Prometheus**, **Grafana**, **cAdvisor**, and **node exporter**. They watch the machine. They do not replace **k6** for API **RPS**.
+Host charts used **Prometheus**, **Grafana**, **cAdvisor**, and **node exporter**. They watch the machine. They do not replace **k6** for API **RPS** on any Laravel stack.
 
-Important: a red **DOWN** on `:8001` / `:8002` / `:8003` in **Prometheus** is about the `/metrics` scrape path, not about the Customer API being offline for normal **HTTP**. The lab apps answer `/health` and the load routes. They do not expose a **Prometheus** exporter yet, so those scrapes return **404** and show **DOWN**. Infra jobs (**node**, **cadvisor**, **prometheus**) stay **UP**. That split is expected.
+Important: a red **DOWN** on `:8001` / `:8002` / `:8003` in **Prometheus** is about the `/metrics` scrape path, not about the Customer API being offline for normal **HTTP**. The **Laravel PHP**, **Laravel Go**, and **Laravel Rust** apps answer `/health` and the load routes. They do not expose a **Prometheus** exporter yet, so those scrapes return **404** and show **DOWN**. Infra jobs (**node**, **cadvisor**, **prometheus**) stay **UP**. That split is expected.
 
 [[IMG:monitoring-explained.png]]
 <!-- Medium caption: -->
@@ -265,22 +265,22 @@ Infra scrapes **UP**; app `/metrics` **404** is missing exporters, not offline a
 
 ## When to stay, when to switch
 
-Stay on **Laravel** **PHP** when the product is a **Laravel** product: admin UI, domain workflows, the package ecosystem, and a team that already ships **PHP** well. About **1268** **RPS** at **0%** errors behind **nginx** and **php-fpm** on a laptop is not a crisis. Benchmarking `artisan serve` is.
+Stay on **Laravel PHP** when the product is a **Laravel** product: admin UI, domain workflows, the package ecosystem, and a team that already ships **Laravel PHP** well. About **1268** **RPS** at **0%** errors behind **nginx** and **php-fpm** on a laptop is not a crisis. Benchmarking `artisan serve` is.
 
-Reach for **Laravel** **Go** when you want **Laravel**-shaped handlers, goroutine concurrency, and a single binary — and you accept a younger stack (and, today, **TCP** **MySQL** in that driver).
+Reach for **Laravel Go** when you want **Laravel**-shaped handlers, goroutine concurrency, and a single binary — and you accept a younger stack (and, today, **TCP** **MySQL** in that driver).
 
-Reach for **Laravel** **Rust** when tail latency and **CPU**-bound request work matter, and the team can learn ownership and async. Always measure `--release` builds.
+Reach for **Laravel Rust** when tail latency and **CPU**-bound request work matter, and the team can learn ownership and async. Always measure `--release` builds.
 
-The hybrid path is still common: keep **PHP** for the monolith surface; move a hot read or compute path to **Go** or **Rust** behind the same **HTTP** contract.
+The hybrid path is still common: keep **Laravel PHP** for the monolith surface; move a hot read or compute path to **Laravel Go** or **Laravel Rust** behind the same **HTTP** contract.
 
 ---
 
 ## Conclusions
 
-1. **Laravel** on **PHP**, **Go**, and **Rust** can share app vocabulary. The runtimes still differ on **GC**, memory safety, concurrency, and deploy shape.
-2. Fair comparisons need fair servers: **nginx** + **php-fpm** for **PHP**, release binaries for **Go** and **Rust**, and honest **MySQL** transport notes.
-3. Fix error rate before you screenshot **RPS**. Ops failures can look like language wins.
-4. For many **CRUD** APIs, **I/O** and query plans dominate. Language choice matters more for concurrency shape, safety needs, and **CPU**-heavy sidecars.
+1. **Laravel PHP**, **Laravel Go**, and **Laravel Rust** can share app vocabulary. The stacks still differ on **GC**, memory safety, concurrency, **FPM** vs binary, and deploy shape.
+2. Fair comparisons need fair servers: **nginx** + **php-fpm** for **Laravel PHP**, release binaries for **Laravel Go** and **Laravel Rust**, and honest **MySQL** transport notes.
+3. Fix error rate before you screenshot **RPS**. Ops failures can look like stack wins.
+4. For many **CRUD** APIs, **I/O** and query plans dominate. Stack choice matters more for concurrency shape, safety needs, and **CPU**-heavy sidecars.
 5. Treat the laptop lab as a notebook, not a production ranking.
 
 ---
@@ -303,8 +303,8 @@ Useful paths:
 ## References
 
 1. **Laravel** docs — https://laravel.com/docs
-2. **Laravel** blog (search Laravel **Go** / **Rust** betas) — https://blog.laravel.com
-3. **Laravel** for **Go** — https://go.laravel.com
+2. **Laravel** blog (search **Laravel Go** / **Laravel Rust** betas) — https://blog.laravel.com
+3. **Laravel Go** — https://go.laravel.com
 4. A Tour of **Go** — https://go.dev/tour/
 5. The **Rust** Programming Language (The Book) — https://doc.rust-lang.org/book/
 6. **PHP** **php-fpm** — https://www.php.net/manual/en/install.fpm.php
